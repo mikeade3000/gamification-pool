@@ -49,17 +49,23 @@ Its drafts can only change settings that a lecturer could change by hand, and ea
 
 ## Host it
 
-**Cloudflare Workers**
+**Cloudflare Workers, from your computer**
 
 ```bash
-npx wrangler d1 create gamification-pool
+npm ci
 ```
 
-Put the printed `database_id` in `wrangler.jsonc`, then:
+```bash
+npx wrangler login
+```
 
 ```bash
 npm run worker:deploy
 ```
+
+The first deployment creates the D1 database.
+
+**Cloudflare Workers, from GitHub.** Create a D1 database called `gamification-pool` in the Cloudflare dashboard and add its ID to `wrangler.jsonc` as `"database_id"`, next to `database_name`. Then create a Worker from this repository. It must be named `gamification-pool`. The ID is needed because the token Cloudflare creates for GitHub builds does not list D1 access.
 
 **Any Node server or container.** Use the `Dockerfile` or `npm start` behind an HTTPS proxy. Keep the `data` folder on permanent storage and back it up.
 
