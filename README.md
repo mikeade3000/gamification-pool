@@ -63,9 +63,9 @@ npx wrangler login
 npm run worker:deploy
 ```
 
-The first deployment creates the D1 database.
+To host your own copy, first remove `database_id` from `wrangler.jsonc`. The first deployment then creates the D1 database.
 
-**Cloudflare Workers, from GitHub.** Create a D1 database called `gamification-pool` in the Cloudflare dashboard and add its ID to `wrangler.jsonc` as `"database_id"`, next to `database_name`. Then create a Worker from this repository. It must be named `gamification-pool`. The ID is needed because the token Cloudflare creates for GitHub builds does not list D1 access.
+**Cloudflare Workers, from GitHub.** Create a D1 database called `gamification-pool` in the Cloudflare dashboard and put its ID in `wrangler.jsonc` as `database_id`. Then create a Worker from this repository. It must be named `gamification-pool`. The ID is needed because the token Cloudflare creates for GitHub builds does not list D1 access.
 
 **Any Node server or container.** Use the `Dockerfile` or `npm start` behind an HTTPS proxy. Keep the `data` folder on permanent storage and back it up.
 
