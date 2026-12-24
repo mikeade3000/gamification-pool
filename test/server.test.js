@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { serve } from '../server/node.js';
 import { makeAi } from '../server/ai.js';
+import { makeMail } from '../server/mail.js';
 import { defaults, items, scenes } from '../public/shared/core.js';
 
 let s, base; before(async () => { s = await serve({ port: 0, host: '127.0.0.1', file: ':memory:', iterations: 1000 }); base = `http://127.0.0.1:${s.port}`; }); after(() => s.close());
@@ -58,6 +59,30 @@ test('instructions with the writing assistant (simulated service)', async () => 
     let r = await d(); assert.equal(r.by, 'ai'); assert.equal(r.config.title, 'The palm wine case'); assert.equal(r.config.params.strength, 6); assert.ok(!('evil' in r.config.params)); assert.equal(seen.model, 'test-model'); assert.equal(seen.output_config.format.type, 'json_schema'); assert.match(seen.messages[0].content, /Set it in Ibadan/);
     reply.kind = 'quest'; assert.equal((await d({ current: cfg })).config.kind, 'lab'); mode = 'refuse'; r = await d(); assert.equal(r.by, 'rules'); assert.match(r.note, /not available/); mode = 'down'; assert.equal((await d()).by, 'rules');
   } finally { await s2.close(); fake.close(); }
+});
+const reset = async (fn, opts = {}) => { const box = []; const s2 = await serve({ port: 0, host: '127.0.0.1', file: ':memory:', iterations: 1000, mail: async m => { box.push(m); }, site: 'https://pool.example.edu/', ...opts }); const c = () => client(() => `http://127.0.0.1:${s2.port}`), tick = () => new Promise(r => setTimeout(r, 40)); try { await fn({ box, c, tick, token: m => m.text.match(/^https:\/\/pool\.example\.edu\/#\/reset\/([0-9a-f]{64})$/m)[1] }); } finally { await s2.close(); } };
+const join = c => c('POST', 'signup', { name: '<a href="http://evil.example">Win</a>', email: 'dr@example.edu', institution: 'X', password: 'first long pass' });
+test('password reset: the link works once, signs out other devices and never reveals who has an account', () => reset(async ({ box, c, tick, token }) => {
+  const a = c(), b = c(); await join(a); assert.equal((await b('GET', 'health')).mail, true);
+  const yes = await b('POST', 'forgot', { email: ' DR@example.edu ' }), no = await b('POST', 'forgot', { email: 'nobody@example.edu' }); await tick(); assert.equal(yes.status, 200); assert.equal(no.status, 200); assert.equal(yes.error, no.error); assert.equal(box.length, 1); assert.equal(box[0].to, 'dr@example.edu'); assert.ok(!/evil|Win/.test(box[0].html + box[0].text));
+  const t = token(box[0]); assert.equal((await b('POST', 'reset', { token: t, password: 'short' })).status, 400); assert.equal((await b('POST', 'reset', { token: 'f'.repeat(64), password: 'second long pass' })).status, 400); assert.equal((await b('POST', 'reset', { token: { a: 1 }, password: 'second long pass' })).status, 400);
+  for (let i = 0; i < 11; i++) await b('POST', 'login', { email: 'dr@example.edu', password: 'wrong' }); assert.equal((await b('POST', 'login', { email: 'dr@example.edu', password: 'first long pass' })).status, 429);
+  const two = await Promise.all([0, 1].map(() => b('POST', 'reset', { token: t, password: 'second long pass' }))); assert.deepEqual(two.map(r => r.status).sort(), [200, 400]);
+  assert.equal((await a('GET', 'me')).user, null); assert.equal((await b('POST', 'login', { email: 'dr@example.edu', password: 'first long pass' })).status, 401); assert.equal((await b('POST', 'login', { email: 'dr@example.edu', password: 'second long pass' })).status, 200);
+}));
+test('password reset: links expire, end when the password changes, and are limited', () => reset(async ({ box, c, tick, token }) => {
+  const a = c(); await join(a); await a('POST', 'forgot', { email: 'dr@example.edu' }); await tick(); const now = Date.now; Date.now = () => now() + 3601000; try { assert.equal((await a('POST', 'reset', { token: token(box[0]), password: 'second long pass' })).status, 400); } finally { Date.now = now; }
+  await a('POST', 'forgot', { email: 'dr@example.edu' }); await tick(); await a('POST', 'me/password', { current: 'first long pass', password: 'third long pass' }); assert.equal((await a('POST', 'reset', { token: token(box[1]), password: 'second long pass' })).status, 400);
+  await a('POST', 'forgot', { email: 'dr@example.edu' }); assert.equal((await a('POST', 'forgot', { email: 'dr@example.edu' })).status, 429);
+}));
+test('password reset: off without an email service, and a failing service is not fatal', async () => {
+  assert.equal((await client()('GET', 'health')).mail, false); assert.equal((await client()('POST', 'forgot', { email: 'a@b.co' })).status, 503); await reset(async ({ c }) => assert.equal((await c()('GET', 'health')).mail, false), { site: '' });
+  await reset(async ({ c, tick }) => { const a = c(); await join(a); assert.equal((await a('POST', 'forgot', { email: 'dr@example.edu' })).status, 200); await tick(); assert.equal((await a('GET', 'health')).ok, true); }, { mail: async () => { throw new Error('down'); } });
+});
+test('the email service receives the right request', async () => {
+  let seen; const mail = makeMail({ RESEND_API_KEY: 'k\n', MAIL_FROM: 'Pool <a@b.co>' }, async (u, o) => { seen = { u, o }; return new Response('{}'); }); await mail({ to: 'x@y.co', subject: 's', text: 't', html: 'h' });
+  assert.equal(seen.u, 'https://api.resend.com/emails'); assert.equal(seen.o.headers.authorization, 'Bearer k'); assert.deepEqual(JSON.parse(seen.o.body), { from: 'Pool <a@b.co>', to: ['x@y.co'], subject: 's', text: 't', html: 'h' });
+  assert.equal(makeMail({ RESEND_API_KEY: 'k' }), null); await assert.rejects(makeMail({ RESEND_API_KEY: 'k', MAIL_FROM: 'a@b.co' }, async () => new Response('no', { status: 403 }))({}), /403/);
 });
 test('static files, headers and bad requests', async () => {
   const r = await fetch(`${base}/`); assert.equal(r.status, 200); assert.match(r.headers.get('content-security-policy'), /default-src 'self'/);

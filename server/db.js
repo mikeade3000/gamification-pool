@@ -3,6 +3,8 @@ export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE, institution TEXT NOT NULL, pass TEXT NOT NULL, created INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, user TEXT NOT NULL, expires INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user)`,
+  `CREATE TABLE IF NOT EXISTS resets (id TEXT PRIMARY KEY, user TEXT NOT NULL, expires INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS resets_user ON resets (user)`,
   `CREATE TABLE IF NOT EXISTS activities (id TEXT PRIMARY KEY, user TEXT NOT NULL, config TEXT NOT NULL, status TEXT NOT NULL, code TEXT UNIQUE, created INTEGER NOT NULL, updated INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS activities_user ON activities (user, updated)`,
   `CREATE TABLE IF NOT EXISTS attempts (id TEXT PRIMARY KEY, activity TEXT NOT NULL, token TEXT NOT NULL, name TEXT NOT NULL, ref TEXT NOT NULL, state TEXT NOT NULL, score TEXT, mark INTEGER, rev INTEGER NOT NULL, started INTEGER NOT NULL, finished INTEGER)`,

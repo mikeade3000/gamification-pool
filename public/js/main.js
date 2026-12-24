@@ -5,14 +5,14 @@ import { html, raw, $, $$, set, store, api, actions, busy, when } from './ui.js'
 import { play, localSession } from './player.js';
 import { pic } from './pics.js';
 
-const app = $('#app'); let user = null, online = true, ai = false, clean = [], trip = 0;
+const app = $('#app'); let user = null, online = true, ai = false, mail = false, clean = [], trip = 0;
 const go = h => { location.hash = h; };
 const link = code => `${location.href.split('#')[0]}#/play/${code}`;
 const errBox = e => html`<p class="err" role="alert">${e}</p>`;
 const shell = (at, body, title) => {
   document.title = title ? `${title} · Gamification Pool` : 'Gamification Pool';
   const a = (k, h, l) => html`<a href="${h}" ${raw(at === k ? 'aria-current="page"' : '')}>${l}</a>`;
-  set(app, html`<nav class="top" aria-label="Main"><a class="brand" href="#/"><img src="icon.svg" alt="">Gamification Pool</a>${a('lib', '#/library', 'Templates')}${online ? user ? html`${a('dash', '#/dash', 'My activities')}${a('acct', '#/account', 'Account')}<button data-act="out">Sign out</button>` : html`${a('join', '#/join', 'Join with a code')}${a('in', '#/login', 'Lecturer sign in')}` : ''}</nav><main id="main" tabindex="-1">${body}</main>`);
+  set(app, html`<nav class="top" aria-label="Main"><a class="brand" href="#/"><img src="icon.svg" alt="">Gamification Pool</a>${a('lib', '#/library', 'Templates')}${online ? user ? html`${a('dash', '#/dash', 'My activities')}${a('acct', '#/account', 'Account')}<button data-act="out">Sign out</button>` : html`${a('join', '#/join', 'Join with a code')}${at === 'join' ? '' : a('in', '#/login', 'Lecturer sign in')}` : ''}</nav><main id="main" tabindex="-1">${body}</main>`);
   return $('main', app);
 };
 const on = (el, map) => clean.push(actions(el, map));
@@ -37,8 +37,16 @@ const tryIt = (p, k) => { const cfg = Object.hasOwn(PROGRAMMES, p) && defaults(p
 // ---------- accounts
 const auth = signup => {
   if (user) return go('#/dash');
-  const m = shell('in', html`<div class="wrap"><div class="card"><h1 tabindex="-1">${signup ? 'Create a lecturer account' : 'Lecturer sign in'}</h1><p class="sub">${signup ? 'Students do not need an account. They join with your code.' : ''}</p><form data-act="go">${signup ? html`<div class="f"><label for="name">Your name</label><input id="name" autocomplete="name" required maxlength="100"></div><div class="f"><label for="inst">Institution</label><input id="inst" autocomplete="organization" required maxlength="150"></div>` : ''}<div class="f"><label for="email">Email</label><input id="email" type="email" autocomplete="email" required maxlength="200"></div><div class="f"><label for="pw">Password</label><input id="pw" type="password" autocomplete="${signup ? 'new-password' : 'current-password'}" required ${raw(signup ? 'minlength="10" aria-describedby="pwh"' : '')} maxlength="200">${signup ? html`<p class="sm mut" id="pwh">At least 10 characters</p>` : ''}</div><div class="e"></div><p class="f"><button class="btn w">${signup ? 'Create account' : 'Sign in'}</button></p></form><p class="mt">${signup ? html`Already have an account? <a href="#/login">Sign in</a>` : html`New here? <a href="#/signup">Create an account</a>`}</p></div></div>`, signup ? 'Create account' : 'Sign in');
+  const m = shell('in', html`<div class="wrap"><div class="card"><h1 tabindex="-1">${signup ? 'Create a lecturer account' : 'Lecturer sign in'}</h1><p class="sub">${signup ? 'Students do not need an account. They join with your code.' : ''}</p><form data-act="go">${signup ? html`<div class="f"><label for="name">Your name</label><input id="name" autocomplete="name" required maxlength="100"></div><div class="f"><label for="inst">Institution</label><input id="inst" autocomplete="organization" required maxlength="150"></div>` : ''}<div class="f"><label for="email">Email</label><input id="email" type="email" autocomplete="email" required maxlength="200"></div><div class="f"><label for="pw">Password</label><input id="pw" type="password" autocomplete="${signup ? 'new-password' : 'current-password'}" required ${raw(signup ? 'minlength="10" aria-describedby="pwh"' : '')} maxlength="200">${signup ? html`<p class="sm mut" id="pwh">At least 10 characters</p>` : ''}</div><div class="e"></div><p class="f"><button class="btn w">${signup ? 'Create account' : 'Sign in'}</button></p></form><p class="mt">${signup ? html`Already have an account? <a href="#/login">Sign in</a>` : html`${mail ? html`<a href="#/forgot">Forgot your password?</a><br>` : ''}New here? <a href="#/signup">Create an account</a>`}</p></div></div>`, signup ? 'Create account' : 'Sign in');
   on(m, { go: (d, f) => busy($('.btn', f), async () => { const v = i => $(`#${i}`, f)?.value; try { user = (await api('POST', signup ? 'signup' : 'login', { name: v('name'), institution: v('inst'), email: v('email'), password: v('pw') })).user; const n = store.get('next'); store.set('next', null); go(n && n !== location.hash ? n : '#/dash'); } catch (e) { set($('.e', f), errBox(e.message)); } }) });
+};
+const forgot = () => {
+  const m = shell('in', html`<div class="wrap"><div class="card"><h1 tabindex="-1">Reset your password</h1>${mail ? html`<p class="sub">Enter the email you signed up with. We will send you a link to choose a new password.</p><form data-act="go"><div class="f"><label for="email">Email</label><input id="email" type="email" autocomplete="email" required maxlength="200"></div><div class="e"></div><p class="f"><button class="btn w">Send the link</button></p></form>` : html`<p class="note mt2">Password reset by email is not switched on yet.</p>`}<p class="mt"><a href="#/login">Back to sign in</a></p></div></div>`, 'Reset your password');
+  on(m, { go: (d, f) => busy($('.btn', f), async () => { const email = $('#email', f).value; try { await api('POST', 'forgot', { email }); set($('.e', f), html`<p class="good mt" role="status">If ${email} has an account, a link is on its way. It works for one hour. Check your spam folder too.</p>`); } catch (e) { set($('.e', f), errBox(e.message)); } }) });
+};
+const reset = token => {
+  const m = shell('in', html`<div class="wrap"><div class="card"><h1 tabindex="-1">Choose a new password</h1><form data-act="go"><div class="f"><label for="pw">New password</label><input id="pw" type="password" autocomplete="new-password" minlength="10" maxlength="200" aria-describedby="pwh" required><p class="sm mut" id="pwh">At least 10 characters</p></div><div class="e"></div><p class="f"><button class="btn w">Save the new password</button></p></form></div></div>`, 'Choose a new password');
+  on(m, { go: (d, f) => busy($('.btn', f), async () => { try { await api('POST', 'reset', { token, password: $('#pw', f).value }); user = null; history.replaceState(null, '', '#/reset'); shell('in', html`<div class="wrap"><div class="card"><h1 tabindex="-1">Password changed</h1><p class="good mt2" role="status">Your new password is ready. All your devices have been signed out.</p><p class="mt2"><a class="btn w" href="#/login">Sign in</a></p></div></div>`, 'Password changed'); } catch (e) { set($('.e', f), html`${errBox(e.message)}${/link/.test(e.message) ? html`<p class="mt"><a href="#/forgot">Get a new link</a></p>` : ''}`); } }) });
 };
 const account = () => {
   if (!need()) return;
@@ -148,12 +156,12 @@ const missing = () => shell('', html`<div class="wrap"><h1 tabindex="-1">That pa
 const route = async () => {
   const t = ++trip; for (const f of clean.splice(0)) f();
   const [p = '', a, b] = location.hash.replace(/^#\/?/, '').split('/').map(x => { try { return decodeURIComponent(x); } catch { return x; } });
-  const local = { '': home, library, try: () => tryIt(a, b) }, net = { login: () => auth(false), signup: () => auth(true), account, dash: () => dash(t), new: () => brief(a, b), edit: () => edit(a, t), results: () => results(a, t), join, play: () => a ? student(a, t) : join() };
+  const local = { '': home, library, try: () => tryIt(a, b) }, net = { login: () => auth(false), signup: () => auth(true), forgot, reset: () => a ? reset(a) : forgot(), account, dash: () => dash(t), new: () => brief(a, b), edit: () => edit(a, t), results: () => results(a, t), join, play: () => a ? student(a, t) : join() };
   try { await (Object.hasOwn(local, p) ? local[p] : online && Object.hasOwn(net, p) ? net[p] : missing)(); }
-  catch (e) { if (t !== trip) return; if (e.status === 401) { user = null; return need(); } if (!e.status && e.status !== 0) console.error(e); shell('', html`<div class="wrap"><h1 tabindex="-1">We could not open this page</h1>${errBox(e.message)}<p class="row mt"><button class="btn" data-act="retry">Try again</button><a class="btn o" href="#/">Go to the start</a></p></div>`, 'Problem'); on(app, { retry: route }); }
+  catch (e) { if (t !== trip) return; if (e.status === 401) { user = null; return need(); } if (!e.status && e.status !== 0) console.error(e); shell(p === 'play' ? 'join' : '', html`<div class="wrap"><h1 tabindex="-1">We could not open this page</h1>${errBox(e.message)}<p class="row mt"><button class="btn" data-act="retry">Try again</button><a class="btn o" href="#/">Go to the start</a></p></div>`, 'Problem'); on(app, { retry: route }); }
   if (t === trip) { window.scrollTo(0, 0); if (t > 1) $('h1', app)?.focus({ preventScroll: true }); }
 };
 $('.skip').addEventListener('click', e => { e.preventDefault(); $('main').focus(); });
 addEventListener('hashchange', route);
-try { const h = await api('GET', 'health'); ai = h.ai; user = (await api('GET', 'me')).user; } catch { online = false; }
+try { const h = await api('GET', 'health'); ai = h.ai; mail = h.mail; user = (await api('GET', 'me')).user; } catch { online = false; }
 route();

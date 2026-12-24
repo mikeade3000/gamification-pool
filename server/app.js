@@ -2,6 +2,7 @@
 import { normalise, newState, act, check, PROGRAMMES, KINDS } from '../public/shared/core.js';
 import { report } from '../public/shared/report.js';
 import { rulesDraft, aiDraft } from './draft.js';
+import { resetMail } from './mail.js';
 
 const DAY = 864e5, enc = new TextEncoder();
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
@@ -20,7 +21,7 @@ const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(d
 const text = (v, max, what, min = 1) => { const s = typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim() : ''; if (s.length < min) fail(400, `Enter ${what}.`); if (s.length > max) fail(400, `Keep ${what} under ${max} characters.`); return s; };
 const csvCell = v => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = `'${s}`; return `"${s.replace(/"/g, '""')}"`; };
 
-// env: { db, ip, secure, iterations, ai?: { client, model } }
+// env: { db, ip, secure, iterations, ai?: { client, model }, mail?: send(message), site: public address, defer: run after responding }
 export const handle = async (req, env) => {
   try { await env.db.init(); return await route(req, env); }
   catch (e) { if (e instanceof Fail) return json({ error: e.message }, e.status); console.error(e); return json({ error: 'Something went wrong on our side. Try again in a moment.' }, 500); }
@@ -42,11 +43,11 @@ const route = async (req, env) => {
   const cookie = (v, age) => ({ 'set-cookie': `sid=${v}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${env.secure ? '; Secure' : ''}` });
   const sid = (req.headers.get('cookie') || '').match(/(?:^|;\s*)sid=([0-9a-f]{64})/)?.[1];
   const user = async () => { const u = sid && await one('SELECT u.* FROM sessions s JOIN users u ON u.id = s.user WHERE s.id = ? AND s.expires > ?', await sha(sid), now); return u || fail(401, 'Sign in to continue.'); };
-  const start = async id => { const t = random(); await db.batch([['DELETE FROM sessions WHERE expires < ?', now], ['DELETE FROM limits WHERE reset < ?', now], ['INSERT INTO sessions (id, user, expires) VALUES (?, ?, ?)', await sha(t), id, now + 30 * DAY]]); return cookie(t, 30 * 86400); };
+  const start = async id => { const t = random(); await db.batch([['DELETE FROM sessions WHERE expires < ?', now], ['DELETE FROM limits WHERE reset < ?', now], ['DELETE FROM resets WHERE expires < ?', now], ['INSERT INTO sessions (id, user, expires) VALUES (?, ?, ?)', await sha(t), id, now + 30 * DAY]]); return cookie(t, 30 * 86400); };
   const pub = u => ({ name: u.name, email: u.email, institution: u.institution });
   const is = (m, ...p) => method === m && path.length === p.length && p.every((x, i) => x === '*' || x === path[i]);
 
-  if (is('GET', 'health')) return json({ ok: true, ai: !!env.ai });
+  if (is('GET', 'health')) return json({ ok: true, ai: !!env.ai, mail: !!env.mail });
 
   // ---------- lecturer accounts
   if (is('POST', 'signup')) {
@@ -64,16 +65,37 @@ const route = async (req, env) => {
     if (!ok) fail(401, 'That email and password do not match.');
     return json({ user: pub(u) }, 200, await start(u.id));
   }
+  if (is('POST', 'forgot')) {
+    if (!env.mail) fail(503, 'Password reset by email is not switched on yet.');
+    const email = text(body.email, 200, 'your email').toLowerCase(); if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'Enter a valid email address.');
+    await limit(`forgot|${env.ip}`, 20, 36e5, 'Too many requests from this network. Try again in an hour.'); await limit(`forgot|${email}`, 3, 36e5, 'You have asked for several links already. Use the newest email, or try again in an hour.');
+    // The answer is the same, and takes the same time, whether or not the account exists.
+    env.defer((async () => {
+      const u = await one('SELECT id, email FROM users WHERE email = ?', email); if (!u) return;
+      const token = random(); await db.run('INSERT INTO resets (id, user, expires) VALUES (?, ?, ?)', await sha(token), u.id, now + 36e5);
+      await env.mail(resetMail(u.email, `${env.site}/#/reset/${token}`));
+    })().catch(e => console.error('reset email failed:', e?.message)));
+    return json({});
+  }
+  if (is('POST', 'reset')) {
+    await limit(`reset|${env.ip}`, 30, 9e5, 'Too many tries. Wait 15 minutes and try again.');
+    if (typeof body.password !== 'string' || body.password.length < 10 || body.password.length > 200) fail(400, 'Use a new password of 10 to 200 characters.');
+    const token = String(body.token || ''), hash = await hashPw(body.password, env.iterations);
+    const [r] = /^[0-9a-f]{64}$/.test(token) ? await db.all('DELETE FROM resets WHERE id = ? AND expires > ? RETURNING user', await sha(token), now) : [], u = r && await one('SELECT id, email FROM users WHERE id = ?', r.user);
+    if (!u) fail(400, 'This link has expired or has already been used. Ask for a new one.');
+    await db.batch([['UPDATE users SET pass = ? WHERE id = ?', hash, u.id], ['DELETE FROM sessions WHERE user = ?', u.id], ['DELETE FROM resets WHERE user = ?', u.id], ['DELETE FROM limits WHERE id = ?', await sha(`login|${env.ip}|${u.email}`)]]);
+    return json({}, 200, cookie('', 0));
+  }
   if (is('POST', 'logout')) { if (sid) await db.run('DELETE FROM sessions WHERE id = ?', await sha(sid)); return json({}, 200, cookie('', 0)); }
   if (is('GET', 'me')) { try { return json({ user: pub(await user()) }); } catch (e) { if (e.status === 401) return json({ user: null }); throw e; } }
   if (is('POST', 'me', 'password')) {
     const u = await user(); await limit(`pw|${u.id}`, 10, 9e5, 'Too many tries. Wait 15 minutes and try again.'); if (!await checkPw(String(body.current || '').slice(0, 200), u.pass)) fail(403, 'Your current password is not right.');
     if (typeof body.password !== 'string' || body.password.length < 10 || body.password.length > 200) fail(400, 'Use a new password of 10 to 200 characters.');
-    await db.batch([['UPDATE users SET pass = ? WHERE id = ?', await hashPw(body.password, env.iterations), u.id], ['DELETE FROM sessions WHERE user = ?', u.id]]); return json({}, 200, await start(u.id));
+    await db.batch([['UPDATE users SET pass = ? WHERE id = ?', await hashPw(body.password, env.iterations), u.id], ['DELETE FROM sessions WHERE user = ?', u.id], ['DELETE FROM resets WHERE user = ?', u.id]]); return json({}, 200, await start(u.id));
   }
   if (is('DELETE', 'me')) {
     const u = await user(); await limit(`pw|${u.id}`, 10, 9e5, 'Too many tries. Wait 15 minutes and try again.'); if (!await checkPw(String(body.password || '').slice(0, 200), u.pass)) fail(403, 'That password is not right.');
-    await db.batch([['DELETE FROM attempts WHERE activity IN (SELECT id FROM activities WHERE user = ?)', u.id], ['DELETE FROM activities WHERE user = ?', u.id], ['DELETE FROM sessions WHERE user = ?', u.id], ['DELETE FROM users WHERE id = ?', u.id]]); return json({}, 200, cookie('', 0));
+    await db.batch([['DELETE FROM attempts WHERE activity IN (SELECT id FROM activities WHERE user = ?)', u.id], ['DELETE FROM activities WHERE user = ?', u.id], ['DELETE FROM sessions WHERE user = ?', u.id], ['DELETE FROM resets WHERE user = ?', u.id], ['DELETE FROM users WHERE id = ?', u.id]]); return json({}, 200, cookie('', 0));
   }
 
   // ---------- drafting from an instruction

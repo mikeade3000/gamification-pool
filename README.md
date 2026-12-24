@@ -47,6 +47,18 @@ Without it, the instruction box recognises the activity type, time, year of stud
 
 Its drafts can only change settings that a lecturer could change by hand, and each lecturer is limited to 40 a day.
 
+### Password reset by email
+
+Off until these are set on the server. While it is off, the sign-in page does not offer it.
+
+| Variable | Value |
+|---|---|
+| `RESEND_API_KEY` | an API key from [Resend](https://resend.com) with sending access |
+| `MAIL_FROM` | a sender on a domain verified in Resend, such as `Gamification Pool <noreply@example.edu>` |
+| `PUBLIC_URL` | the address of this site. Required on Node, optional on Cloudflare |
+
+On Cloudflare, add them to the Worker under **Settings**, then **Variables and Secrets**, as secrets.
+
 ## Host it
 
 **Cloudflare Workers, from your computer**
@@ -88,7 +100,7 @@ The engine tests solve every lab from its instrument readings, over many random 
 ## Limits to know about
 
 - Marking happens on the server, but the marking rules are also in the page so that previews work. A determined student could read them. Use it for learning and practice, not for examinations.
-- There is no “forgot password” email yet, because that needs an email service.
+- Sign-up does not check that an email address belongs to the person. A mistyped address cannot receive a reset link.
 - Models are simplified for teaching. Each lab states its assumptions. A subject expert should review an activity before students use it.
 
 ## Where things are
