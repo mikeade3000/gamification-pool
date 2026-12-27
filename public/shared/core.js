@@ -125,12 +125,14 @@ export const act = (cfg, seed, prev, action) => {
 
 export const MET = 0.7;
 export const NODE_NAMES = { d1: 'First decision', r1: 'First recovery', d2: 'Second decision', r2: 'Second recovery', d3: 'Final decision' };
+// The ending never contradicts the final decision: a poor one ends badly, and only the best one can end best.
+const endOf = (pct, last) => last === 0 ? 'weak' : last === 2 && pct >= 80 ? 'strong' : 'fair';
 export const score = (cfg, seed, state) => {
   const out = cfg.outcomes.map(() => [0, 0]); // points, maximum
   if (cfg.kind === 'case') { const sc = scenes(cfg); for (const p of state.path) { out[sc[p.n].o][0] += p.q / 2; out[sc[p.n].o][1]++; } }
   else for (const i of items(cfg, seed, state)) { out[i.o][0] += state.a[i.id]?.pts || 0; out[i.o][1]++; }
   const p = out.reduce((a, b) => a + b[0], 0), mx = out.reduce((a, b) => a + b[1], 0), pct = mx ? Math.round(100 * p / mx) : 0;
-  return { pct, outcomes: out.map(([a, b]) => b ? Number((a / b).toFixed(3)) : null), end: cfg.kind === 'case' && state.at === 'end' ? (pct >= 80 ? 'strong' : pct >= 50 ? 'fair' : 'weak') : null };
+  return { pct, outcomes: out.map(([a, b]) => b ? Number((a / b).toFixed(3)) : null), end: cfg.kind === 'case' && state.at === 'end' ? endOf(pct, state.path.at(-1).q) : null };
 };
 export const ending = (cfg, end) => CASES[cfg.programme].ends[end];
 

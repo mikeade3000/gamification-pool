@@ -32,7 +32,7 @@ const SOLVERS = {
   astronomy: c => { let b = 150; for (let nm = 150; nm <= 1500; nm += 5) if (see(c, { nm }).I > see(c, { nm: b }).I) b = nm; const T = 2.898e-3 / (b * 1e-9); return { peak: b, temp: T, lum: c.params.R ** 2 * (T / 5772) ** 4 }; },
   'materials-science': c => { const A = 78.5, s = x => see(c, { x }).F * 1000 / A; let x = 0.01, y = 0, u = 0; const E = s(0.05) / (0.05 / 50) / 1000; while (see(c, { x }).state === 'Springs back') { y = s(x); x = +(x + 0.005).toFixed(3); } for (let q = 0; q <= 12; q += 0.01) u = Math.max(u, s(q)); return { E, yield: y, uts: u }; },
   mathematics: c => { const { r0, k, T } = c.params, A = r0 / k * (1 - Math.exp(-k * T)), e = N => +see(c, { N, method: 'Midpoint' }).est.toFixed(5) - A; let N = 1; while (Math.abs(see(c, { N, method: 'Trapezium' }).est / A - 1) >= 0.01) N++; return { exact: A, ratio: e(10) / e(20), least: N }; },
-  'applied-mathematics': c => { const R = c.params.R0; let v = 0; while (see(c, { v }).peak > c.params.beds) v++; return { herd: 100 * (1 - 1 / R), reff: R / 2, peak: +see(c, { v: 0 }).peak.toFixed(1), least: v }; },
+  'applied-mathematics': c => { const R = c.params.R0; let v = 0; while (+see(c, { v }).peak.toFixed(1) > c.params.beds) v++; return { herd: 100 * (1 - 1 / R), reff: R / 2, peak: +see(c, { v: 0 }).peak.toFixed(1), least: v }; },
   statistics: c => ({ se: c.params.sigma / 6, half: 4, size: Math.ceil((1.96 * c.params.sigma / c.params.E) ** 2) }),
   'actuarial-science': c => { const { x, t, i, S, load } = c.params, r = see(c, { x, t, i }), n = +r.P.toFixed(3) * S / 1000; return { surv: +r.p.toFixed(2), net: n, gross: n * (1 + load / 100) }; },
   'operations-research': c => { const { lam } = c.params; let s = 1; while (!Number.isFinite(see(c, { c: s, lam }).Lq)) s++; let b = s; for (let k = s; k <= 24; k++) if (see(c, { c: k, lam }).cost < see(c, { c: b, lam }).cost) b = k; return { min: s, wait: +see(c, { c: s, lam }).Wq.toFixed(2), best: b }; },
@@ -86,3 +86,19 @@ test('settings from outside are cleaned', () => {
 });
 test('numbers are read the way people type them', () => { for (const [s, v] of [['3.71', 3.71], ['18,5', 18.5], ['16,192', 16192], ['1,234,567.5', 1234567.5], ['1.2e-5', 1.2e-5], ['1.2 x 10^-5', 1.2e-5], ['1.2×10^3', 1200], ['−4', -4], ['66.7%', 66.7], [' 7 ', 7], ['.5', 0.5]]) assert.equal(parseNum(s), v, s); for (const s of ['', 'abc', '3 m', '1.2.3', null, undefined, 'Infinity']) assert.ok(Number.isNaN(parseNum(s)), String(s)); });
 test('unclear settings are caught before publishing', () => { const bad = (p, params) => assert.ok(check(normalise({ ...defaults(p, 'lab'), params })).some(c => !c.ok), p); bad('materials-science', { uts: 120, yield: 500 }); bad('astronomy', { T: 5200 }); bad('statistics', { obs: 503.9 }); const c = defaults('physics', 'quest'); c.off = ['q11', 'q12']; assert.ok(check(c).some(x => !x.ok)); });
+test('case endings never contradict the final decision', () => {
+  for (const p of progs) { const c = defaults(p, 'case'), sc = scenes(c), seen = new Set(); const walk = (n, path) => { if (n !== 'end') return sc[n].c.forEach((x, i) => walk(x.next, [...path, { n, i, q: x.q }])); const e = score(c, 's', { ...newState(c), path, at: 'end' }).end, q = path.at(-1).q; seen.add(e); assert.equal(e === 'weak', q === 0, p); if (e === 'strong') assert.equal(q, 2, p); };
+    walk('d1', []); assert.equal(seen.size, 3, p); }
+});
+test('the length of an option does not give the answer away', () => {
+  const rank = { 2: [0, 0], 3: [0, 0, 0], 4: [0, 0, 0, 0] }, add = (o, a) => { if (rank[o.length]) rank[o.length][o.filter(x => x.length > o[a].length).length]++; };
+  for (const p of progs) { const c = defaults(p, 'case'), sc = Object.values(scenes(c)); for (const s of sc) add(s.c.map(x => x.text), s.c.findIndex(x => x.q === 2));
+    for (const pick of [Math.max, Math.min]) { let st = newState(c); while (st.at !== 'end') { const o = scenes(c)[st.at].c.map(x => x.text.length); st = step(c, 's', st, { type: 'choose', node: st.at, i: o.indexOf(pick(...o)) }).state; } assert.ok(score(c, 's', st).pct < 80, p); }
+    for (const k of ['lab', 'quest']) for (const i of items(defaults(p, k), 's', null)) if (i.t === 'm' && i.opts.length === 4) add(i.opts, i.a); }
+  for (const r of Object.values(rank)) { const n = r.reduce((a, b) => a + b); for (const x of r) assert.ok(x / n < 1.5 / r.length, JSON.stringify(rank)); }
+});
+test('whole-number answers are exact, and settings too close to call are caught', () => {
+  for (const [p, id] of [['applied-mathematics', 'least'], ['statistics', 'size']]) { const i = items(defaults(p, 'lab'), 's', null).find(x => x.id === id); for (const d of [-1, 1]) assert.ok(!near(i.a + d, i.a, i), p); assert.ok(near(i.a, i.a, i)); }
+  for (const [p, params] of [['physics', { g: 6.5 }], ['physics', { g: 2.6 }], ['physics', { g: 17 }], ['chemistry', { strength: 2.5, label: 2.6 }]]) assert.ok(check(normalise({ ...defaults(p, 'lab'), params: { ...defaults(p, 'lab').params, ...params } })).some(x => !x.ok), JSON.stringify(params));
+});
+test('the mathematics case claim is true', () => { const prime = n => { for (let d = 2; d * d <= n; d++) if (n % d === 0) return false; return n > 1; }; for (let n = 0; n < 2000; n++) { const v = n * n + n + 41; if (n < 40) assert.ok(prime(v)); if (n > 0 && (n % 41 === 0 || (n + 1) % 41 === 0)) assert.ok(!prime(v)); } });
